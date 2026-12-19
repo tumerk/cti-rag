@@ -1,284 +1,155 @@
-# CTI-RAG — Varlık Odaklı Tehdit İstihbaratı ve Zafiyet Triyaj Aracı
+# CTI-RAG
 
-> **Durum:** Aktif geliştirme aşamasında (MVP). Aşağıdaki kurulum ve API kullanım akışları hedeflenen son kullanıcı arayüzünü tanımlar.
+A grounded Cyber Threat Intelligence (CTI) Retrieval-Augmented Generation service that correlates NVD CVE records and CISA Known Exploited Vulnerabilities (KEV) against an internal software asset inventory.
 
-Her gün yayınlanan yüzlerce CVE kaydı, CISA uyarısı ve teknik güvenlik bülteni arasında hangi açığın gerçekten kendi altyapınızı etkilediğini manuel olarak ayıklamak yüksek operasyonel maliyet ve **alert fatigue** yaratır. **CTI-RAG**, kamuya açık tehdit istihbaratı akışlarını (NVD, CISA KEV ve güvenlik bültenleri) organizasyonun yazılım envanteriyle eşleştirerek doğal dil sorgularını doğrulanabilir, aksiyon alınabilir zafiyet raporlarına dönüştürür.
+Instead of relying on an LLM to recall vulnerability data or judge version ranges, the system separates **deterministic filtering & version matching** (PostgreSQL + PEP 440 parser) from **semantic retrieval & grounded synthesis** (local ONNX embeddings + Gemini Structured Outputs).
 
----
+## Architecture
 
-## Ne İşe Yarar?
+```text
+Natural Language Query (TR / EN)
+        │
+        ▼
+[1. Query Parser]           Gemini Structured Outputs (Pydantic schema + CVE regex fallback)
+        │                   Extracts: semantic_query (EN), product_terms, min_cvss, days, kev_only, environment
+        ▼
+[2. Hybrid Retrieval]       PostgreSQL + pgvector
+        │                   • Deterministic SQL pre-filtering (assets, CVSS, KEV, date window)
+        │                   • Vector search (BGE-small-en-v1.5, cosine distance <=>)
+        │                   • Full-text search (tsvector + websearch_to_tsquery)
+        │                   • Reciprocal Rank Fusion (RRF, k=60)
+        ▼
+[3. Version Verification]   Deterministic PEP 440 matcher (app/retrieval/version_matcher.py)
+        │                   Classifies each asset vs. NVD CPE ranges -> confirmed | manual_review | not_affected
+        ▼
+[4. Grounded Synthesis]     Gemini Structured Outputs + Post-Generation Audit
+                            • Zero-hit short-circuit (skips LLM when DB returns 0 rows)
+                            • UTC date injection for overdue CISA KEV deadline checks
+                            • Regex audit flags/filters any CVE ID absent from retrieved context
+```
 
-* **Varlık Odaklı Triyaj (Asset-Aware Triage):** Yalnızca genel CVE araması yapmaz; tanımlı yazılım envanterinizdeki ürün ve sürümleri baz alarak sisteminizi gerçekten ilgilendiren açıkları öne çıkarır, ilgisiz sürümlerden kaynaklanan **false positive** gürültüsünü eler.
-* **Aktif İstismar Önceliklendirmesi (KEV Prioritization):** Yalnızca teorik CVSS skoruna odaklanmaz; CISA KEV (Known Exploited Vulnerabilities) kataloğunda yer alan, sahada aktif olarak istismar edilen açıkları ve yama son tarihlerini (due date) önceliklendirir.
-* **Doğal Dil ile Hızlı Sorgulama:** Güvenlik ekipleri karmaşık filtre ekranları veya ham JSON dosyaları arasında kaybolmadan Türkçe veya İngilizce doğal dil sorgularıyla (ürün, kritik seviye, tarih aralığı, aktif istismar durumu) saniyeler içinde özet alabilir.
-* **Denetlenebilir ve Halüsinasyonsuz Raporlama:** CVE kimliği, CVSS skoru, saldırı vektörü ve resmi çözüm bağlantıları gibi kritik metrikler doğrudan doğrulanmış kaynak kayıtlardan aktarılır; yapay zeka katmanı yalnızca teknik bağlamı özetler ve yama/aksiyon önerisi üretir.
+## Key Features
 
----
+- **Dual-Source Ingestion & Enrichment:** Ingests CISA KEV catalog and NVD API v2.0 vulnerabilities (`cves` and `cve_affected_products`), with targeted enrichment (`hasKev` and `virtualMatchString` per inventory CPE) to populate CVSS scores, references, and CPE version bounds.
+- **Local Batch Embeddings:** Generates 384-dimensional embeddings locally via `fastembed` (`BAAI/bge-small-en-v1.5`) in resumable batches without external embedding API costs.
+- **Hybrid Search with RRF:** Combines `pgvector` semantic similarity and PostgreSQL full-text search using Reciprocal Rank Fusion (`1 / (60 + rank)`).
+- **Conservative Version Matching:** Uses `packaging.version` (PEP 440) to validate asset versions against NVD CPE exact/range rules. Non-PEP 440 versions (e.g., OpenSSH `9.3p1`) or wildcard CPEs are marked `manual_review` rather than silently dropped.
+- **Hallucination Guardrails:** Strict Pydantic output schemas, explicit reporting of `null` database fields under `data_limitations`, and post-generation CVE ID auditing.
+- **Model Fallback Chain:** Automatically falls back across configured Gemini models on transient `429/5xx` API errors.
+- **Operator Console UI & REST API:** FastAPI service exposing `/ask`, `/assets`, `/health`, Swagger docs (`/docs`), and a zero-dependency web console at `/`.
 
-## Kullanım Senaryoları
+## Tech Stack
 
-| Rol | Operasyonel Senaryo | CTI-RAG Çıktısı |
-|---|---|---|
-| **Zafiyet Yönetimi (VM) Mühendisi** | Haftalık yama döngüsü öncesi üretim ortamındaki kritik açıkların listelenmesi | Envanterdeki etkilenen sürümler, CVSS skorları ve resmi yama referansları |
-| **SOC Analisti** | Yeni bir zero-day veya CISA KEV uyarısında *"Biz etkileniyor muyuz?"* kontrolü | Dakikalar içinde ilgili varlık eşleşmesi ve öncelikli müdahale özeti |
-| **Güvenlik Yöneticisi / Takım Lideri** | Üst yönetime veya yazılım ekiplerine sunulacak aylık risk brifingi | Teknik jargondan arındırılmış yönetici özeti ve öncelik sırası |
+- **Backend:** Python 3.12, FastAPI, Uvicorn, Pydantic
+- **Database:** PostgreSQL, `pgvector`, `psycopg` / `psycopg_pool`
+- **Embeddings:** `fastembed` (`BAAI/bge-small-en-v1.5` ONNX)
+- **LLM:** Google Gemini API (`google-genai` SDK, Structured Outputs)
+- **Dependency Management:** `uv`
+- **Frontend:** Vanilla HTML/CSS/JavaScript (`app/static/index.html`)
 
----
+## Project Structure
 
-## Nasıl Kullanılır?
+```text
+cti-rag/
+├── app/
+│   ├── config.py                  # Pydantic settings (.env loader)
+│   ├── db.py                      # PostgreSQL connection pool
+│   ├── main.py                    # FastAPI app, routes, lifespan
+│   ├── static/
+│   │   └── index.html             # Operator console UI
+│   ├── ingestion/
+│   │   ├── cisa_kev.py            # CISA KEV catalog sync
+│   │   ├── nvd_client.py          # Rolling window NVD API v2.0 sync
+│   │   ├── nvd_enricher.py        # NVD KEV & asset CPE/CVSS enricher
+│   │   └── embedder.py            # Resumable local fastembed batch worker
+│   ├── retrieval/
+│   │   ├── version_matcher.py     # Deterministic PEP 440 CPE rule evaluator
+│   │   └── hybrid_search.py       # SQL filters + pgvector/FTS RRF search
+│   └── llm/
+│       ├── query_parser.py        # Natural language -> SearchFilters
+│       └── synthesizer.py         # Grounded RAG synthesis & CVE audit
+├── pyproject.toml
+└── uv.lock
+```
 
-### 1. Ön Koşullar ve Başlatma
+## Setup & Usage
 
-Aracı yerel ortamda çalıştırmak için **Docker** (macOS'ta OrbStack veya Docker Desktop), **`uv`** ve iki ücretsiz API anahtarı gerekir:
-* **NVD API Key:** Ulusal Zafiyet Veritabanı'ndan yüksek hız sınırıyla veri senkronizasyonu için.
-* **Gemini API Key:** Doğal dil sorgularının ayrıştırılması ve yönetici özetlerinin üretilmesi için.
+### 1. Prerequisites
+- Python 3.12+ and [`uv`](https://docs.astral.sh/uv/)
+- PostgreSQL with the `pgvector` extension enabled (e.g., via Docker)
+- A Google Gemini API key (and optionally an NVD API key for higher rate limits)
 
-```bash
-git clone [https://github.com/tumerk/cti-rag.git](https://github.com/tumerk/cti-rag.git)
-cd cti-rag
+### 2. Install Dependencies & Configure Environment
+
+```zsh
 uv sync
-
-cp .env.example .env
-# .env dosyasını açıp GEMINI_API_KEY ve NVD_API_KEY alanlarını doldurun.
-
-docker compose up -d --wait
 ```
 
-Servis ayağa kalktığında API arayüzünü başlatın:
+Create a `.env` file in the project root (verify variable names against `app/config.py`):
 
-```bash
-uv run uvicorn app.main:app --reload
+```dotenv
+DATABASE_URL=postgresql://user:password@localhost:5432/cti_rag
+GEMINI_API_KEY=your_gemini_api_key
+GEMINI_MODEL=gemini-3.8-flash
+NVD_API_KEY=your_optional_nvd_api_key
 ```
 
----
+Start PostgreSQL and apply your database schema / initial `assets` seed before running ingestion.
 
-### 2. Varlık Envanterini Tanımlama
+### 3. Run the Ingestion Pipeline
 
-Aracın yalnızca altyapınızı ilgilendiren zafiyetleri raporlayabilmesi için kullandığınız yazılımları ve sürümlerini envantere kaydetmeniz gerekir.
+```zsh
+# 1) Sync CISA Known Exploited Vulnerabilities
+uv run python -u -m app.ingestion.cisa_kev
 
-```bash
-curl -X POST http://localhost:8000/api/assets \
-  -H "Content-Type: application/json" \
-  -d '{
-    "name": "Primary OLTP Database",
-    "vendor": "postgresql",
-    "product": "postgresql",
-    "version": "15.4",
-    "environment": "production"
-  }'
+# 2) Sync recent NVD CVEs (e.g. last 7 days)
+uv run python -u -m app.ingestion.nvd_client --days 7
+
+# 3) Enrich KEV entries and internal asset products with NVD CVSS/CPE metadata
+uv run python -u -m app.ingestion.nvd_enricher
+
+# 4) Generate local vector embeddings for pending records
+uv run python -u -m app.ingestion.embedder
 ```
 
-Mevcut envanteri listelemek için:
+### 4. Start the API & Operator Console
 
-```bash
-curl http://localhost:8000/api/assets
+```zsh
+uv run uvicorn app.main:app --reload --port 8000
 ```
 
----
+- **Operator Console UI:** `http://127.0.0.1:8000`
+- **Swagger / OpenAPI Docs:** `http://127.0.0.1:8000/docs`
 
-### 3. Tehdit Verilerini Senkronize Etme
+### 5. CLI Verification Tools
 
-Sorgulama yapmadan önce güncel CISA KEV kataloğunu ve NVD zafiyet akışını yerel veritabanına çekin. Senkronizasyon **idempotent** çalışır; tekrar çalıştırıldığında mükerrer kayıt oluşturmaz, yalnızca yeni ve güncellenen zafiyetleri işler.
+```zsh
+# Run deterministic version matcher self-tests
+uv run python -m app.retrieval.version_matcher
 
-```bash
-curl -X POST http://localhost:8000/api/ingest/sync
+# Test hybrid retrieval directly against PostgreSQL
+uv run python -m app.retrieval.hybrid_search --query "" --min-cvss 7.0 --limit 10
+
+# Run end-to-end RAG query from terminal
+uv run python -m app.llm.synthesizer "bizim envanterimizdeki sunucuları etkileyen yüksek veya kritik zafiyetler neler?"
 ```
 
-> **Operasyonel Tavsiye:** İlk kurulumda son 90 günlük zafiyet penceresi çekilir. Günlük kullanımda bu uç noktayı cron veya zamanlanmış görev (scheduled job) ile günde 1–2 kez tetiklemeniz yeterlidir.
+## API Endpoints
 
----
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `GET` | `/` | Serves the operator console UI (`app/static/index.html`) |
+| `GET` | `/health` | Returns DB status and counts (`cves`, `kev`, `assets`) |
+| `GET` | `/assets` | Lists internal assets (optional `?environment=production` filter) |
+| `POST` | `/assets` | Adds a new software asset (`name`, `vendor`, `product`, `version`, `environment`) |
+| `DELETE` | `/assets/{asset_id}` | Removes an asset by ID |
+| `POST` | `/ask` | Runs query parsing, RRF hybrid search, version matching, and grounded synthesis |
 
-### 4. İstihbarat Sorgulama
+## Known Limitations & Trade-offs
 
-Doğal dilde sorduğunuz soruyu `/api/query` uç noktasına gönderin:
+- **Non-PEP 440 Versioning:** Software using distro suffixes or custom schemes (e.g., `9.3p1`, `1.1.1w`) cannot be strictly ordered with PEP 440 and intentionally falls back to `manual_review` to avoid false negatives.
+- **CPE Vendor Drift:** NVD occasionally changes vendor identifiers over time (e.g., `nginx:nginx` vs. `f5:nginx`). Asset entries must match the CPE `vendor:product` tuple used in NVD records.
+- **Newly Published CVEs:** Very recent NVD entries in *"Awaiting Analysis"* state may lack CVSS and CPE data until NVD completes enrichment; the synthesizer explicitly surfaces these gaps under `data_limitations`.
+- **New Asset Enrichment:** Adding a new product via `POST /assets` does not automatically fetch historical NVD records; run `uv run python -u -m app.ingestion.nvd_enricher --assets` followed by `embedder` to index its CVEs.
 
-```bash
-curl -X POST http://localhost:8000/api/query \
-  -H "Content-Type: application/json" \
-  -d '{
-    "question": "Son 30 günde üretim ortamındaki PostgreSQL altyapımızı etkileyen kritik açıklar neler?"
-  }'
-```
-
-**Diğer Etkili Sorgu Örnekleri:**
-* *"Envanterimizdeki yazılımları etkileyen ve CISA KEV listesinde yer alan aktif istismar edilmiş açıklar hangileri?"*
-* *"Son 14 günde Nginx veya OpenSSL için CVSS 7.0 üzeri yayınlanan zafiyetleri ve yama linklerini özetle."*
-* *"Üretim ortamında uzaktan kod çalıştırmaya (RCE) yol açabilecek yeni açıklar var mı?"*
-
-**Örnek Çıktı Formatı:**
-
-```json
-{
-  "matched_count": 1,
-  "executive_summary": "Üretim ortamındaki PostgreSQL 15.4 örneğini etkileyen 1 kritik zafiyet tespit edildi. Yetkisiz kod çalıştırma riski taşıdığı için bir sonraki bakım penceresini beklemeden yama planlanmalıdır.",
-  "findings": [
-    {
-      "cve_id": "CVE-202X-XXXXX",
-      "affected_asset": "Primary OLTP Database (postgresql 15.4 / production)",
-      "cvss_score": 9.1,
-      "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "is_kev": false,
-      "version_check_status": "confirmed",
-      "recommended_action": "PostgreSQL 15.x dalındaki en güncel güvenlik sürümüne yükseltin ve ağ erişim kurallarını gözden geçirin.",
-      "official_references": [
-        "[https://www.postgresql.org/support/security/](https://www.postgresql.org/support/security/)"
-      ]
-    }
-  ]
-}
-```
-
-Kriterlere uyan etkilenmiş bir varlık yoksa sistem tahmin üretmek yerine doğrudan eşleşme bulunmadığını bildirir.
-
----
-
-## Operasyonel Sınırlar ve Güvenlik Notları
-
-* **Standart Dışı Sürüm Numaraları:** Bazı üreticiler semantik sürümleme dışına çıkan etiketler (ör. `1.1.1w`, `2024-r1`) kullanır. Sistem bu kayıtları sessizce atlamak yerine `version_check_status: "manual_review"` bayrağıyla işaretleyerek analist kontrolüne sunar.
-* **Skorlanmamış Yeni CVE'ler:** Henüz yayınlanmış ve NVD tarafından CVSS puanı atanmamış zafiyetler veri kaybı olmadan saklanır; yalnızca CVSS eşiği içeren sorgularda filtrelenir.
-* **Veri Gizliliği:** Bu depo gösterim amacıyla sentetik bir varlık envanteri kullanır. Gerçek bir kurumun gizli altyapı envanteri ile kullanımda, harici ücretsiz LLM API'leri yerine veri eğitimi kapalı kurumsal API katmanı veya tamamen yerel (on-premise) bir model tercih edilmelidir.
-
-
--ENGLISH-
-
-# CTI-RAG — Asset-Aware Threat Intelligence & Vulnerability Triage Tool
-
-> **Status:** Active development (MVP). The setup and API workflows below describe the target end-user interface.
-
-Security teams face hundreds of daily CVE disclosures, CISA advisories, and technical bulletins. Manually correlating these feeds against an organization's actual infrastructure creates high operational overhead and **alert fatigue**. **CTI-RAG** ingests public threat intelligence feeds (NVD, CISA KEV, and security advisories), maps them against your software asset inventory, and turns natural-language queries into verifiable, actionable vulnerability reports.
-
----
-
-## What It Does
-
-* **Asset-Aware Triage:** Goes beyond generic CVE search by matching disclosures against the specific products and versions running in your inventory, filtering out **false positives** from unaffected releases.
-* **Active Exploitation Prioritization (KEV):** Moves beyond theoretical CVSS scores alone by prioritizing vulnerabilities listed in the CISA KEV (Known Exploited Vulnerabilities) catalog along with their remediation due dates.
-* **Natural-Language Querying:** Lets security teams query by product, severity threshold, timeframe, and active exploitation status in plain English or Turkish without digging through raw JSON feeds or complex filter consoles.
-* **Auditable, Hallucination-Resistant Output:** Deterministic fields—CVE IDs, CVSS scores, attack vectors, and official remediation links—are sourced directly from verified feed records. The AI layer is strictly scoped to summarizing technical context and generating remediation guidance.
-
----
-
-## Use Cases
-
-| Role | Operational Scenario | CTI-RAG Output |
-|---|---|---|
-| **Vulnerability Management Engineer** | Reviewing critical vulnerabilities affecting production systems before a weekly patch cycle | Matched inventory versions, CVSS scores, and official vendor patch references |
-| **SOC Analyst** | Answering *"Are we exposed?"* immediately after a new zero-day or CISA KEV alert drops | Rapid asset correlation and prioritized triage summary |
-| **Security Manager / Team Lead** | Preparing a monthly risk briefing for leadership or engineering teams | Concise executive summary and prioritized remediation list |
-
----
-
-## How to Use
-
-### 1. Prerequisites & Setup
-
-To run the tool locally, you need **Docker** (OrbStack or Docker Desktop on macOS), **`uv`**, and two free API keys:
-* **NVD API Key:** Required for higher rate limits when syncing with the National Vulnerability Database.
-* **Gemini API Key:** Used for parsing natural-language queries and generating executive summaries.
-
-```bash
-git clone [https://github.com/tumerk/cti-rag.git](https://github.com/tumerk/cti-rag.git)
-cd cti-rag
-uv sync
-
-cp .env.example .env
-# Edit .env and add your GEMINI_API_KEY and NVD_API_KEY.
-
-docker compose up -d --wait
-```
-
-Once the database container is healthy, start the API server:
-
-```bash
-uv run uvicorn app.main:app --reload
-```
-
----
-
-### 2. Register Your Asset Inventory
-
-Register the software and versions deployed across your environment so the tool only surfaces vulnerabilities relevant to your stack.
-
-```bash
-curl -X POST http://localhost:8000/api/assets \
-  -H "Content-Type: application/json" \
-  -d '{
-    "name": "Primary OLTP Database",
-    "vendor": "postgresql",
-    "product": "postgresql",
-    "version": "15.4",
-    "environment": "production"
-  }'
-```
-
-List currently tracked assets:
-
-```bash
-curl http://localhost:8000/api/assets
-```
-
----
-
-### 3. Sync Threat Intelligence Feeds
-
-Pull the latest CISA KEV catalog and NVD vulnerability records into your local store before querying. Synchronization is **idempotent**—re-running it updates changed records and adds new disclosures without creating duplicates.
-
-```bash
-curl -X POST http://localhost:8000/api/ingest/sync
-```
-
-> **Operational Tip:** The initial sync fetches the last 90 days of vulnerability disclosures. For ongoing operations, trigger this endpoint 1–2 times daily via cron or a scheduled job.
-
----
-
-### 4. Query Threat Intelligence
-
-Send a natural-language question to `/api/query`:
-
-```bash
-curl -X POST http://localhost:8000/api/query \
-  -H "Content-Type: application/json" \
-  -d '{
-    "question": "What critical vulnerabilities published in the last 30 days affect our production PostgreSQL infrastructure?"
-  }'
-```
-
-**Additional Example Queries:**
-* *"Which vulnerabilities affecting our inventory are currently listed in CISA KEV as actively exploited?"*
-* *"Summarize CVSS 7.0+ vulnerabilities and patch links released in the past 14 days for Nginx or OpenSSL."*
-* *"Are there any recent remote code execution (RCE) flaws affecting our production stack?"*
-
-**Example Response:**
-
-```json
-{
-  "matched_count": 1,
-  "executive_summary": "1 critical vulnerability was identified affecting PostgreSQL 15.4 in production. Due to remote exploitation risk, patching should be expedited outside the standard maintenance window.",
-  "findings": [
-    {
-      "cve_id": "CVE-202X-XXXXX",
-      "affected_asset": "Primary OLTP Database (postgresql 15.4 / production)",
-      "cvss_score": 9.1,
-      "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "is_kev": false,
-      "version_check_status": "confirmed",
-      "recommended_action": "Upgrade to the latest security release in the PostgreSQL 15.x branch and review network access controls.",
-      "official_references": [
-        "[https://www.postgresql.org/support/security/](https://www.postgresql.org/support/security/)"
-      ]
-    }
-  ]
-}
-```
-
-If no tracked assets match the query criteria, the API explicitly reports zero matches instead of speculating.
-
----
-
-## Operational Boundaries & Security Notes
-
-* **Non-Standard Version Strings:** Some vendors publish non-semantic version identifiers (e.g., `1.1.1w`, `2024-r1`). Rather than silently dropping these records, the tool flags them with `version_check_status: "manual_review"` for analyst verification.
-* **Unscored Recent CVEs:** Newly published CVEs awaiting official NVD CVSS scoring are preserved without data loss and excluded only when a query enforces a minimum CVSS threshold.
-* **Data Privacy:** This repository ships with a synthetic asset inventory for demonstration purposes. When deploying against a confidential production inventory, switch from free-tier external LLM APIs to an enterprise zero-data-retention tier or a fully on-premise model.
-
-
+[Türkçe README](README.tr.md)
