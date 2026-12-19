@@ -5,7 +5,8 @@ from fastapi import FastAPI, HTTPException, Query
 from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
-from fastapi.responses import RedirectResponse
+from pathlib import Path
+from fastapi.responses import FileResponse
 
 from app.db import pool
 from app.llm.synthesizer import SynthesizedAnswer, ask_cti
@@ -27,9 +28,11 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+STATIC_INDEX = Path(__file__).resolve().parent / "static" / "index.html"
+
 @app.get("/", include_in_schema=False)
 def root():
-    return RedirectResponse(url="/docs")
+    return FileResponse(STATIC_INDEX)
 
 class AssetCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
@@ -138,7 +141,11 @@ def delete_asset(asset_id: int):
 
 @app.post("/ask", response_model=AskResponse)
 def ask_endpoint(payload: AskRequest):
-    rag = ask_cti(payload.query, limit=payload.limit)
+    try:
+        rag = ask_cti(payload.query, limit=payload.limit)
+    except RuntimeError as err:
+        raise HTTPException(status_code=503, detail=str(err)) from err
+
     hits = [
         {
             "cve_id": r.cve_id,

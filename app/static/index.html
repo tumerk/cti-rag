@@ -1,0 +1,964 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CTI-RAG | Zafiyet Analiz Konsolu</title>
+  <style>
+    :root {
+      --bg: #f6f8fa;
+      --surface: #ffffff;
+      --surface-muted: #f1f5f9;
+      --border: #d8dee4;
+      --border-soft: #e6ebf1;
+      --text: #1f2328;
+      --text-muted: #59636e;
+      --accent: #0969da;
+      --accent-hover: #0550ae;
+      --danger-bg: #ffebe9;
+      --danger-text: #a40e26;
+      --danger-border: #ffcecb;
+      --warn-bg: #fff8c5;
+      --warn-text: #7d4e00;
+      --warn-border: #f0d78c;
+      --ok-bg: #dafbe1;
+      --ok-text: #116329;
+      --ok-border: #aceebb;
+      --info-bg: #ddf4ff;
+      --info-text: #0969da;
+      --info-border: #b6e3ff;
+      --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      font-size: 14px;
+    }
+
+    /* Header */
+    header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 24px;
+    }
+    .header-inner {
+      max-width: 1120px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+    .brand p {
+      margin: 2px 0 0;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+    .health-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+    }
+    .stat-pill {
+      background: var(--surface-muted);
+      border: 1px solid var(--border-soft);
+      padding: 4px 10px;
+      border-radius: 4px;
+      font-family: var(--mono);
+      color: var(--text);
+    }
+    .stat-pill span { color: var(--text-muted); font-family: var(--sans); margin-right: 4px; }
+    .docs-link {
+      color: var(--accent);
+      text-decoration: none;
+      font-weight: 500;
+      margin-left: 6px;
+    }
+    .docs-link:hover { text-decoration: underline; }
+
+    /* Navigation Tabs */
+    .tabs-bar {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 0 24px;
+    }
+    .tabs-inner {
+      max-width: 1120px;
+      margin: 0 auto;
+      display: flex;
+      gap: 20px;
+    }
+    .tab-btn {
+      background: none;
+      border: none;
+      border-bottom: 2px solid transparent;
+      padding: 10px 4px;
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--text-muted);
+      cursor: pointer;
+    }
+    .tab-btn.active {
+      color: var(--text);
+      border-bottom-color: var(--accent);
+      font-weight: 600;
+    }
+
+    /* Main Container */
+    main {
+      max-width: 1120px;
+      margin: 20px auto 48px;
+      padding: 0 24px;
+    }
+    .panel { display: none; }
+    .panel.active { display: block; }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 18px 20px;
+      margin-bottom: 16px;
+    }
+    .card h2 {
+      margin: 0 0 8px;
+      font-size: 15px;
+      font-weight: 600;
+    }
+    .card h3 {
+      margin: 0 0 8px;
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    /* Info Box */
+    .info-box {
+      background: var(--surface-muted);
+      border: 1px solid var(--border-soft);
+      border-left: 3px solid var(--accent);
+      border-radius: 4px;
+      padding: 12px 14px;
+      margin-bottom: 16px;
+      font-size: 13px;
+      color: var(--text);
+    }
+    .info-box strong { font-weight: 600; }
+    .info-box p { margin: 4px 0 0; color: var(--text-muted); }
+
+    /* Search Form */
+    .search-form {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: stretch;
+    }
+    .search-form input[type="text"] {
+      flex: 1 1 360px;
+      padding: 9px 12px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      font-size: 14px;
+      font-family: var(--sans);
+    }
+    .search-form input:focus, .form-grid input:focus, .form-grid select:focus, .search-form select:focus {
+      outline: 2px solid var(--accent);
+      outline-offset: -1px;
+    }
+    .search-form select {
+      padding: 9px 10px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      background: var(--surface);
+      font-size: 13px;
+    }
+    .btn {
+      background: var(--accent);
+      color: #ffffff;
+      border: 1px solid var(--accent);
+      border-radius: 4px;
+      padding: 9px 16px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn:hover { background: var(--accent-hover); }
+    .btn:disabled { opacity: 0.6; cursor: not-allowed; }
+    .btn-secondary {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 6px 10px;
+      font-size: 12px;
+      font-weight: 500;
+    }
+    .btn-secondary:hover { background: var(--surface-muted); }
+    .btn-danger {
+      background: var(--surface);
+      color: var(--danger-text);
+      border: 1px solid var(--danger-border);
+      padding: 4px 9px;
+      font-size: 12px;
+    }
+    .btn-danger:hover { background: var(--danger-bg); }
+
+    .examples {
+      margin-top: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+    .example-chip {
+      background: var(--surface-muted);
+      border: 1px solid var(--border-soft);
+      border-radius: 4px;
+      padding: 4px 8px;
+      font-size: 12px;
+      color: var(--text);
+      cursor: pointer;
+    }
+    .example-chip:hover { border-color: var(--accent); color: var(--accent); }
+
+    /* Status & Error Banners */
+    .status-msg {
+      padding: 12px 14px;
+      border-radius: 4px;
+      margin-bottom: 16px;
+      font-size: 13px;
+      display: none;
+    }
+    .status-msg.loading {
+      display: block;
+      background: var(--info-bg);
+      border: 1px solid var(--info-border);
+      color: var(--info-text);
+    }
+    .status-msg.error {
+      display: block;
+      background: var(--danger-bg);
+      border: 1px solid var(--danger-border);
+      color: var(--danger-text);
+    }
+
+    /* Badges */
+    .badge {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 3px;
+      font-size: 11px;
+      font-weight: 600;
+      font-family: var(--mono);
+      border: 1px solid transparent;
+      vertical-align: middle;
+    }
+    .badge-critical { background: var(--danger-bg); color: var(--danger-text); border-color: var(--danger-border); }
+    .badge-high { background: #fff1e5; color: #9a3412; border-color: #fdba74; }
+    .badge-medium { background: var(--warn-bg); color: var(--warn-text); border-color: var(--warn-border); }
+    .badge-low, .badge-neutral { background: var(--surface-muted); color: var(--text-muted); border-color: var(--border); }
+    .badge-kev { background: #24292f; color: #ffffff; }
+    .badge-confirmed { background: var(--danger-bg); color: var(--danger-text); border-color: var(--danger-border); }
+    .badge-manual { background: var(--warn-bg); color: var(--warn-text); border-color: var(--warn-border); }
+    .badge-ok { background: var(--ok-bg); color: var(--ok-text); border-color: var(--ok-border); }
+
+    /* Results Metadata & Filters */
+    .meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border-soft);
+    }
+    .mono { font-family: var(--mono); }
+
+    details.filters-box {
+      margin-top: 10px;
+      border: 1px solid var(--border-soft);
+      border-radius: 4px;
+      background: var(--bg);
+      padding: 8px 12px;
+      font-size: 12px;
+    }
+    details.filters-box summary {
+      cursor: pointer;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+    .filter-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .filter-item {
+      background: var(--surface);
+      border: 1px solid var(--border-soft);
+      padding: 6px 8px;
+      border-radius: 4px;
+    }
+    .filter-item .k { display: block; font-size: 11px; color: var(--text-muted); }
+    .filter-item .v { font-family: var(--mono); font-size: 12px; color: var(--text); word-break: break-word; }
+
+    /* Finding Cards */
+    .finding-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 16px 18px;
+      margin-bottom: 12px;
+    }
+    .finding-header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding-bottom: 10px;
+      margin-bottom: 10px;
+      border-bottom: 1px solid var(--border-soft);
+    }
+    .cve-title {
+      font-family: var(--mono);
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--text);
+      margin-right: 8px;
+    }
+    .finding-section {
+      margin-bottom: 10px;
+    }
+    .finding-section:last-child { margin-bottom: 0; }
+    .field-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      color: var(--text-muted);
+      margin-bottom: 3px;
+    }
+    .asset-list {
+      list-style: none;
+      padding: 0;
+      margin: 4px 0 0;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .asset-list li {
+      background: var(--bg);
+      border: 1px solid var(--border-soft);
+      border-radius: 4px;
+      padding: 6px 10px;
+      font-size: 13px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .ref-list {
+      margin: 4px 0 0;
+      padding-left: 18px;
+      font-size: 12px;
+    }
+    .ref-list a { color: var(--accent); text-decoration: none; word-break: break-all; }
+    .ref-list a:hover { text-decoration: underline; }
+
+    /* Limitations & Legend */
+    .limitations-box {
+      background: var(--warn-bg);
+      border: 1px solid var(--warn-border);
+      border-radius: 6px;
+      padding: 14px 16px;
+      margin-bottom: 16px;
+      font-size: 13px;
+    }
+    .limitations-box h3 { margin: 0 0 6px; font-size: 13px; color: var(--warn-text); }
+    .limitations-box ul { margin: 0; padding-left: 18px; }
+
+    .legend-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 12px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+    .legend-item strong { color: var(--text); display: block; margin-bottom: 2px; }
+
+    /* Asset Form & Table */
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .form-field label {
+      display: block;
+      font-size: 12px;
+      font-weight: 600;
+      margin-bottom: 4px;
+    }
+    .form-field small {
+      display: block;
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-top: 3px;
+    }
+    .form-field input, .form-field select {
+      width: 100%;
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      font-size: 13px;
+      background: var(--surface);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    th, td {
+      text-align: left;
+      padding: 9px 10px;
+      border-bottom: 1px solid var(--border-soft);
+    }
+    th {
+      background: var(--surface-muted);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+    .table-toolbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .empty-state {
+      color: var(--text-muted);
+      font-size: 13px;
+      padding: 12px 0;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="header-inner">
+      <div class="brand">
+        <h1>CTI-RAG | Zafiyet Analiz Konsolu</h1>
+        <p>NVD API v2.0 + CISA KEV hibrit arama ve iç varlık sürüm eşleştirme servisi</p>
+      </div>
+      <div class="health-bar" id="healthBar">
+        <span class="stat-pill"><span>Durum:</span>Yükleniyor...</span>
+        <a class="docs-link" href="/docs" target="_blank" rel="noopener">API Docs (Swagger)</a>
+      </div>
+    </div>
+  </header>
+
+  <nav class="tabs-bar">
+    <div class="tabs-inner">
+      <button class="tab-btn active" data-tab="searchPanel">Zafiyet Sorgulama</button>
+      <button class="tab-btn" data-tab="assetsPanel">Varlık Envanteri</button>
+    </div>
+  </nav>
+
+  <main>
+    <!-- TAB 1: ZAFİYET SORGULAMA -->
+    <section id="searchPanel" class="panel active">
+      <div class="info-box">
+        <strong>Sorgu Hattı Nasıl Çalışır?</strong>
+        <p>
+          1) Doğal dil sorunuz yapılandırılmış arama filtrelerine çevrilir (ürün, CVSS eşiği, KEV, ortam).
+          2) PostgreSQL üzerinde vektör araması (<code>pgvector</code>) ve tam metin araması (<code>tsvector</code>) <strong>RRF (Reciprocal Rank Fusion)</strong> ile birleştirilir.
+          3) Envanter sorgularında NVD CPE sürüm aralıkları deterministik olarak kontrol edilir; LLM yalnızca veritabanından dönen kayıtları özetler ve bağlam dışı CVE referansları otomatik denetlenir.
+        </p>
+      </div>
+
+      <div class="card">
+        <h2>Tehdit İstihbaratı Sorgusu</h2>
+        <form id="askForm" class="search-form">
+          <input
+            type="text"
+            id="queryInput"
+            placeholder="Örn: Bizim envanterimizdeki sunucuları etkileyen yüksek veya kritik zafiyetler neler?"
+            required
+          />
+          <select id="limitSelect" title="Maksimum CVE sayısı">
+            <option value="5" selected>Limit: 5 CVE</option>
+            <option value="10">Limit: 10 CVE</option>
+            <option value="15">Limit: 15 CVE</option>
+          </select>
+          <button type="submit" id="askBtn" class="btn">Sorgula</button>
+        </form>
+
+        <div class="examples">
+          <span>Örnek sorgular:</span>
+          <button type="button" class="example-chip" data-q="Bizim envanterimizdeki sunucuları etkileyen yüksek veya kritik zafiyetler neler?">Envanterdeki yüksek/kritik zafiyetler</button>
+          <button type="button" class="example-chip" data-q="Aktif istismar edilen uzaktan kod çalıştırma ve kimlik doğrulama atlatma zafiyetlerini getir">CISA KEV: RCE + Auth Bypass</button>
+          <button type="button" class="example-chip" data-q="Production ortamındaki varlıklarımızda CISA KEV listesine girmiş açıklar var mı?">Production + KEV kontrolü</button>
+        </div>
+      </div>
+
+      <div id="askStatus" class="status-msg"></div>
+
+      <div id="resultsContainer" style="display:none;">
+        <!-- Özet Kartı -->
+        <div class="card">
+          <h2>Analiz Özeti</h2>
+          <p id="summaryText" style="margin:0;"></p>
+          <div class="meta-row" id="metaRow"></div>
+
+          <details class="filters-box">
+            <summary>Sorgudan Çıkarılan Deterministik Veritabanı Filtreleri</summary>
+            <div class="filter-grid" id="filtersGrid"></div>
+          </details>
+        </div>
+
+        <!-- Veri Sınırlılıkları -->
+        <div id="limitationsBox" class="limitations-box" style="display:none;">
+          <h3>Veri Sınırlılıkları ve Eksik Alanlar</h3>
+          <ul id="limitationsList"></ul>
+        </div>
+
+        <!-- Bulgular -->
+        <div id="findingsList"></div>
+      </div>
+
+      <!-- Kavram Sözlüğü -->
+      <div class="card">
+        <h3>Alan ve Durum Açıklamaları</h3>
+        <div class="legend-grid">
+          <div class="legend-item">
+            <strong>confirmed (Kesin Eşleşme)</strong>
+            Varlık sürümü PEP 440 uyumlu olarak ayrıştırıldı ve NVD CPE etkilenen sürüm aralığının içinde kaldığı deterministik olarak doğrulandı.
+          </div>
+          <div class="legend-item">
+            <strong>manual_review (Manuel İnceleme)</strong>
+            CPE kuralında sürüm sınırı belirtilmemiş (wildcard) veya sürüm etiketi standart dışı (ör. <code>9.3p1</code>) olduğu için yanlış negatif riskine karşı uzman kontrolü gerekir.
+          </div>
+          <div class="legend-item">
+            <strong>CISA KEV</strong>
+            CISA'nın sahada aktif olarak istismar edildiğini doğruladığı zafiyetler. Son tarih (due date) geçmişse öncelikli müdahale gerektirir.
+          </div>
+          <div class="legend-item">
+            <strong>Grounding Denetimi</strong>
+            Üretilen yanıttaki tüm CVE kimlikleri regex ile taranır; veritabanı bağlamında geçmeyen bir CVE tespit edilirse uyarılır ve birincil listeden çıkarılır.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: VARLIK ENVANTERİ -->
+    <section id="assetsPanel" class="panel">
+      <div class="info-box">
+        <strong>Envanter ve CPE Eşleştirme Kuralları</strong>
+        <p>
+          Eklediğiniz her varlık NVD CPE 2.3 formatındaki <code>vendor</code> ve <code>product</code> alanlarıyla eşleştirilir
+          (örnek: <code>apache</code> / <code>http_server</code>, <code>openbsd</code> / <code>openssh</code>, <code>nodejs</code> / <code>node.js</code>).
+          Yeni bir ürün ekledikten sonra o ürüne ait geçmiş CPE/CVSS kayıtlarını çekmek için terminalde
+          <code>uv run python -m app.ingestion.nvd_enricher --assets</code> komutunu çalıştırabilirsiniz.
+        </p>
+      </div>
+
+      <div class="card">
+        <h2>Yeni Varlık Ekle</h2>
+        <div id="assetFormStatus" class="status-msg"></div>
+        <form id="assetForm">
+          <div class="form-grid">
+            <div class="form-field">
+              <label for="aName">Varlık Adı</label>
+              <input id="aName" type="text" placeholder="Örn: Main DB Primary" required />
+              <small>Sunucu veya servisin okunabilir adı</small>
+            </div>
+            <div class="form-field">
+              <label for="aVendor">Vendor (CPE)</label>
+              <input id="aVendor" type="text" placeholder="Örn: postgresql" required />
+              <small>Küçük harf NVD üretici adı</small>
+            </div>
+            <div class="form-field">
+              <label for="aProduct">Product (CPE)</label>
+              <input id="aProduct" type="text" placeholder="Örn: postgresql" required />
+              <small>Küçük harf NVD ürün adı</small>
+            </div>
+            <div class="form-field">
+              <label for="aVersion">Sürüm</label>
+              <input id="aVersion" type="text" placeholder="Örn: 15.4" required />
+              <small>Kurulu tam sürüm numarası</small>
+            </div>
+            <div class="form-field">
+              <label for="aEnv">Ortam</label>
+              <select id="aEnv">
+                <option value="production">production</option>
+                <option value="staging">staging</option>
+                <option value="development">development</option>
+              </select>
+              <small>Sorgu kapsamı filtresi için</small>
+            </div>
+          </div>
+          <button type="submit" class="btn">Envantere Kaydet</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <div class="table-toolbar">
+          <h2 style="margin:0;">Kayıtlı Varlıklar</h2>
+          <div style="display:flex; gap:8px; align-items:center;">
+            <select id="envFilter" class="btn-secondary">
+              <option value="">Tüm Ortamlar</option>
+              <option value="production">production</option>
+              <option value="staging">staging</option>
+              <option value="development">development</option>
+            </select>
+            <button type="button" id="refreshAssetsBtn" class="btn-secondary">Yenile</button>
+          </div>
+        </div>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Varlık Adı</th>
+                <th>CPE (vendor:product)</th>
+                <th>Sürüm</th>
+                <th>Ortam</th>
+                <th>İşlem</th>
+              </tr>
+            </thead>
+            <tbody id="assetsTbody">
+              <tr><td colspan="6" class="empty-state">Yükleniyor...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    function escapeHtml(value) {
+      return String(value ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function safeUrl(url) {
+      if (typeof url !== "string") return null;
+      const trimmed = url.trim();
+      return (trimmed.startsWith("https://") || trimmed.startsWith("http://")) ? trimmed : null;
+    }
+
+    function severityBadge(severity, score) {
+      const sev = (severity || "UNKNOWN").toUpperCase();
+      let cls = "badge-neutral";
+      if (sev === "CRITICAL") cls = "badge-critical";
+      else if (sev === "HIGH") cls = "badge-high";
+      else if (sev === "MEDIUM") cls = "badge-medium";
+      else if (sev === "LOW") cls = "badge-low";
+      const label = score != null ? `CVSS ${Number(score).toFixed(1)} (${sev})` : `CVSS Yok (${sev})`;
+      return `<span class="badge ${cls}">${escapeHtml(label)}</span>`;
+    }
+
+    function isOverdue(isoDate) {
+      if (!isoDate) return false;
+      const today = new Date().toISOString().slice(0, 10);
+      return isoDate < today;
+    }
+
+    // Tabs
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+        document.querySelectorAll(".panel").forEach((p) => p.classList.remove("active"));
+        btn.classList.add("active");
+        document.getElementById(btn.dataset.tab).classList.add("active");
+        if (btn.dataset.tab === "assetsPanel") loadAssets();
+      });
+    });
+
+    // Health Bar
+    async function loadHealth() {
+      const bar = document.getElementById("healthBar");
+      try {
+        const res = await fetch("/health");
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const d = await res.json();
+        bar.innerHTML = `
+          <span class="stat-pill"><span>CVE:</span>${escapeHtml(d.cves)}</span>
+          <span class="stat-pill"><span>CISA KEV:</span>${escapeHtml(d.kev)}</span>
+          <span class="stat-pill"><span>Varlık:</span>${escapeHtml(d.assets)}</span>
+          <a class="docs-link" href="/docs" target="_blank" rel="noopener">API Docs (Swagger)</a>
+        `;
+      } catch (err) {
+        bar.innerHTML = `
+          <span class="badge badge-critical">API Erişim Hatası</span>
+          <a class="docs-link" href="/docs" target="_blank" rel="noopener">API Docs</a>
+        `;
+      }
+    }
+
+    // Example Chips
+    document.querySelectorAll(".example-chip").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        document.getElementById("queryInput").value = chip.dataset.q;
+        document.getElementById("queryInput").focus();
+      });
+    });
+
+    // Ask Query
+    const askForm = document.getElementById("askForm");
+    const askBtn = document.getElementById("askBtn");
+    const askStatus = document.getElementById("askStatus");
+    const resultsContainer = document.getElementById("resultsContainer");
+
+    askForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const query = document.getElementById("queryInput").value.trim();
+      const limit = Number(document.getElementById("limitSelect").value);
+      if (query.length < 2) return;
+
+      askBtn.disabled = true;
+      askStatus.className = "status-msg loading";
+      askStatus.textContent = "Sorgu ayrıştırılıyor, hibrit arama ve sürüm doğrulaması çalıştırılıyor...";
+      resultsContainer.style.display = "none";
+
+      try {
+        const res = await fetch("/ask", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ query, limit }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.detail || `İstek başarısız oldu (HTTP ${res.status})`);
+        }
+        askStatus.className = "status-msg";
+        renderAskResponse(data);
+      } catch (err) {
+        askStatus.className = "status-msg error";
+        askStatus.textContent = `Hata: ${err.message}`;
+      } finally {
+        askBtn.disabled = false;
+      }
+    });
+
+    function renderAskResponse(data) {
+      resultsContainer.style.display = "block";
+      document.getElementById("summaryText").textContent = data.answer.summary || "-";
+
+      const ungrounded = data.ungrounded_cves || [];
+      const groundingBadge = ungrounded.length === 0
+        ? `<span class="badge badge-ok">Grounding OK (0 bağlam dışı CVE)</span>`
+        : `<span class="badge badge-critical">Bağlam dışı CVE tespit edildi: ${escapeHtml(ungrounded.join(", "))}</span>`;
+
+      document.getElementById("metaRow").innerHTML = `
+        <span>Model: <strong class="mono">${escapeHtml(data.model_used || "LLM çağrılmadı (0 kayıt)")}</strong></span>
+        <span>Getirilen Kayıt: <strong class="mono">${escapeHtml(data.hits.length)}</strong></span>
+        <span>Bulgu Sayısı: <strong class="mono">${escapeHtml(data.answer.findings.length)}</strong></span>
+        ${groundingBadge}
+      `;
+
+      // Filters grid
+      const f = data.filters || {};
+      const filterPairs = [
+        ["semantic_query", f.semantic_query || "(boş)"],
+        ["only_my_assets", String(Boolean(f.only_my_assets))],
+        ["kev_only", String(Boolean(f.kev_only))],
+        ["min_cvss", f.min_cvss != null ? String(f.min_cvss) : "yok"],
+        ["product_terms", (f.product_terms && f.product_terms.length) ? f.product_terms.join(", ") : "yok"],
+        ["environment", f.environment || "tümü"],
+        ["days", f.days != null ? `son ${f.days} gün` : "sınırsız"],
+        ["cve_id", f.cve_id || "yok"],
+      ];
+      document.getElementById("filtersGrid").innerHTML = filterPairs
+        .map(([k, v]) => `<div class="filter-item"><span class="k">${escapeHtml(k)}</span><span class="v">${escapeHtml(v)}</span></div>`)
+        .join("");
+
+      // Limitations
+      const limBox = document.getElementById("limitationsBox");
+      const limList = document.getElementById("limitationsList");
+      const lims = data.answer.data_limitations || [];
+      if (lims.length > 0) {
+        limBox.style.display = "block";
+        limList.innerHTML = lims.map((l) => `<li>${escapeHtml(l)}</li>`).join("");
+      } else {
+        limBox.style.display = "none";
+      }
+
+      // Index hits by CVE ID so each finding card displays exact DB metadata
+      const hitsById = new Map();
+      (data.hits || []).forEach((h) => hitsById.set(String(h.cve_id).toUpperCase(), h));
+
+      const findingsEl = document.getElementById("findingsList");
+      const findings = data.answer.findings || [];
+      if (findings.length === 0) {
+        findingsEl.innerHTML = `<div class="card empty-state">Bu sorgu için listelenecek bulgu bulunamadı.</div>`;
+        return;
+      }
+
+      findingsEl.innerHTML = findings.map((item) => {
+        const hit = hitsById.get(String(item.cve_id).toUpperCase()) || {};
+        const kevHtml = hit.is_kev
+          ? `<span class="badge badge-kev">CISA KEV${hit.kev_due_date ? ` · Due: ${escapeHtml(hit.kev_due_date)}` : ""}${isOverdue(hit.kev_due_date) ? " (Süresi Geçti)" : ""}</span>`
+          : "";
+        const rrfHtml = hit.rrf_score
+          ? `<span class="badge badge-neutral">RRF ${Number(hit.rrf_score).toFixed(4)}</span>`
+          : "";
+
+        let assetsHtml = `<div style="color:var(--text-muted); font-size:13px;">Eşleşen iç varlık yok.</div>`;
+        if (hit.asset_matches && hit.asset_matches.length > 0) {
+          assetsHtml = `<ul class="asset-list">` + hit.asset_matches.map((m) => {
+            const stCls = m.status === "confirmed" ? "badge-confirmed" : "badge-manual";
+            const stLbl = m.status === "confirmed" ? "confirmed" : "manual_review";
+            return `
+              <li>
+                <strong>${escapeHtml(m.name)}</strong>
+                <span class="mono">${escapeHtml(m.vendor)}:${escapeHtml(m.product)} ${escapeHtml(m.version)}</span>
+                <span class="badge badge-neutral">${escapeHtml(m.environment)}</span>
+                <span class="badge ${stCls}">${stLbl}</span>
+              </li>`;
+          }).join("") + `</ul>`;
+        } else if (item.affected_assets && item.affected_assets.length > 0) {
+          assetsHtml = `<ul class="asset-list">` + item.affected_assets.map((a) => `<li>${escapeHtml(a)}</li>`).join("") + `</ul>`;
+        }
+
+        const refs = (hit.references || [])
+          .map((r) => safeUrl(r && r.url))
+          .filter(Boolean);
+        const refsHtml = refs.length > 0
+          ? `<div class="finding-section">
+               <div class="field-label">Referanslar (NVD)</div>
+               <ul class="ref-list">${refs.map((u) => `<li><a href="${escapeHtml(u)}" target="_blank" rel="noopener noreferrer">${escapeHtml(u)}</a></li>`).join("")}</ul>
+             </div>`
+          : "";
+
+        return `
+          <article class="finding-card">
+            <div class="finding-header">
+              <div>
+                <span class="cve-title">${escapeHtml(item.cve_id)}</span>
+                ${severityBadge(hit.severity, hit.cvss_score)}
+                ${kevHtml}
+              </div>
+              <div>${rrfHtml}</div>
+            </div>
+            <div class="finding-section">
+              <div class="field-label">Risk Değerlendirmesi</div>
+              <div>${escapeHtml(item.risk_summary)}</div>
+            </div>
+            <div class="finding-section">
+              <div class="field-label">Etkilenen İç Varlıklar</div>
+              ${assetsHtml}
+            </div>
+            <div class="finding-section">
+              <div class="field-label">Önerilen Aksiyon</div>
+              <div>${escapeHtml(item.recommended_action)}</div>
+            </div>
+            ${refsHtml}
+          </article>
+        `;
+      }).join("");
+    }
+
+    // Assets CRUD
+    async function loadAssets() {
+      const tbody = document.getElementById("assetsTbody");
+      const env = document.getElementById("envFilter").value;
+      const url = env ? `/assets?environment=${encodeURIComponent(env)}` : "/assets";
+      try {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const rows = await res.json();
+        if (rows.length === 0) {
+          tbody.innerHTML = `<tr><td colspan="6" class="empty-state">Kayıtlı varlık bulunamadı.</td></tr>`;
+          return;
+        }
+        tbody.innerHTML = rows.map((a) => `
+          <tr>
+            <td class="mono">${escapeHtml(a.id)}</td>
+            <td><strong>${escapeHtml(a.name)}</strong></td>
+            <td class="mono">${escapeHtml(a.vendor)}:${escapeHtml(a.product)}</td>
+            <td class="mono">${escapeHtml(a.version)}</td>
+            <td><span class="badge badge-neutral">${escapeHtml(a.environment)}</span></td>
+            <td><button type="button" class="btn-danger" data-delete-id="${escapeHtml(a.id)}">Sil</button></td>
+          </tr>
+        `).join("");
+
+        tbody.querySelectorAll("[data-delete-id]").forEach((btn) => {
+          btn.addEventListener("click", () => deleteAsset(btn.dataset.deleteId));
+        });
+      } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="6" class="empty-state">Varlıklar yüklenemedi: ${escapeHtml(err.message)}</td></tr>`;
+      }
+    }
+
+    async function deleteAsset(id) {
+      if (!confirm(`#${id} numaralı varlık envanterden silinsin mi?`)) return;
+      const res = await fetch(`/assets/${encodeURIComponent(id)}`, { method: "DELETE" });
+      if (res.ok) {
+        loadAssets();
+        loadHealth();
+      }
+    }
+
+    document.getElementById("assetForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const statusEl = document.getElementById("assetFormStatus");
+      statusEl.className = "status-msg";
+
+      const payload = {
+        name: document.getElementById("aName").value.trim(),
+        vendor: document.getElementById("aVendor").value.trim(),
+        product: document.getElementById("aProduct").value.trim(),
+        version: document.getElementById("aVersion").value.trim(),
+        environment: document.getElementById("aEnv").value,
+      };
+
+      try {
+        const res = await fetch("/assets", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+        e.target.reset();
+        loadAssets();
+        loadHealth();
+      } catch (err) {
+        statusEl.className = "status-msg error";
+        statusEl.textContent = `Kayıt hatası: ${err.message}`;
+      }
+    });
+
+    document.getElementById("envFilter").addEventListener("change", loadAssets);
+    document.getElementById("refreshAssetsBtn").addEventListener("click", loadAssets);
+
+    // Init
+    loadHealth();
+  </script>
+</body>
+</html>
