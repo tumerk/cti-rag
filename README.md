@@ -152,4 +152,4 @@ uv run python -m app.llm.synthesizer "bizim envanterimizdeki sunucuları etkiley
 - **Newly Published CVEs:** Very recent NVD entries in *"Awaiting Analysis"* state may lack CVSS and CPE data until NVD completes enrichment; the synthesizer explicitly surfaces these gaps under `data_limitations`.
 - **New Asset Enrichment:** Adding a new product via `POST /assets` does not automatically fetch historical NVD records; run `uv run python -u -m app.ingestion.nvd_enricher --assets` followed by `embedder` to index its CVEs.
 
-[Türkçe README](README.tr.md)
+[Türkçe README](readme.tr.md)
