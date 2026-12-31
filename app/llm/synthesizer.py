@@ -2,6 +2,8 @@ import argparse
 import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from app.security.masking import AssetMasker
+
 
 from google.genai import types
 from google.genai.errors import APIError
@@ -27,6 +29,7 @@ Hard Grounding Rules:
 4. Distinguish clearly between "confirmed" and "manual_review" asset matches when assets are present.
 5. Prioritize CISA KEV entries and higher CVSS scores when ordering findings, and compare KEV due dates against Current Date (UTC) to note overdue deadlines.
 6. Every finding must tie directly to one retrieved CVE record.
+7. Keep anonymized asset identifiers (e.g., ASSET_01, ASSET_02) EXACTLY as written in the context; never translate, reformat, or alter them.
 """
 
 
@@ -64,7 +67,9 @@ class RagResponse:
     ungrounded_cves: list[str]
 
 
-def _serialize_context(results: list[SearchResult]) -> str:
+def _serialize_context(
+    results: list[SearchResult], masker: AssetMasker | None = None
+) -> str:
     payload = []
     for r in results:
         payload.append(
@@ -91,7 +96,10 @@ def _serialize_context(results: list[SearchResult]) -> str:
                 "references": [ref.get("url") for ref in r.references[:3] if ref.get("url")],
             }
         )
+    if masker is not None:
+        payload = masker.mask_context(payload)
     return json.dumps(payload, ensure_ascii=False, indent=2)
+
 
 
 def _audit_grounding(answer: SynthesizedAnswer, allowed_cves: set[str]) -> list[str]:
@@ -138,21 +146,50 @@ def synthesize_answer(
     user_query: str, filters: SearchFilters, results: list[SearchResult]
 ) -> RagResponse:
     if not results:
-        empty_answer = SynthesizedAnswer(
-            summary="Mevcut veritabanında bu filtrelere uyan herhangi bir CVE kaydı bulunamadı.",
-            findings=[],
-            data_limitations=[
-                "Sorgu sonucu 0 kayıt döndü; filtreleri gevşetebilir veya NVD senkronizasyon penceresini genişletebilirsiniz."
-            ],
+          masker = AssetMasker()
+    context_json = _serialize_context(results, masker=masker)
+    safe_query = masker.mask_text(user_query)
+
+    today_utc = datetime.now(timezone.utc).date().isoformat()
+    prompt = (
+        f"Current Date (UTC): {today_utc}\n\n"
+        f"User Question:\n{safe_query}\n\n"
+        f"Retrieved CVE Context ({len(results)} records):\n{context_json}"
+    )
+    answer, model_used = _generate_synthesis_with_fallback(prompt)
+
+    retrieved_ids = {r.cve_id.upper() for r in results}
+    context_cves = retrieved_ids | {m.upper() for m in CVE_REGEX.findall(context_json)}
+
+    # 1) Birincil bulgu listesinde yalnızca doğrudan dönen CVE'ler kalabilir
+    invalid_findings = [
+        f.cve_id for f in answer.findings if f.cve_id.upper() not in retrieved_ids
+    ]
+    if invalid_findings:
+        answer.findings = [
+            f for f in answer.findings if f.cve_id.upper() in retrieved_ids
+        ]
+
+    # 2) Tüm metinde bağlamda hiç geçmeyen CVE var mı? (unmask öncesi denetlenir)
+    ungrounded = _audit_grounding(answer, context_cves)
+    if invalid_findings or ungrounded:
+        flagged = sorted(set(invalid_findings) | set(ungrounded))
+        answer.data_limitations.append(
+            f"Grounding denetimi bağlam dışı CVE referansı tespit etti: {', '.join(flagged)}"
         )
-        return RagResponse(
-            query=user_query,
-            filters=filters,
-            results=[],
-            answer=empty_answer,
-            model_used=None,
-            ungrounded_cves=[],
-        )
+
+    # 3) ASSET_XX alias'larını yerelde gerçek varlık adlarına geri çevir
+    answer = masker.unmask_object(answer)
+
+    return RagResponse(
+        query=user_query,
+        filters=filters,
+        results=results,
+        answer=answer,
+        model_used=model_used,
+        ungrounded_cves=ungrounded,
+    )
+
 
     context_json = _serialize_context(results)
     today_utc = datetime.now(timezone.utc).date().isoformat()
